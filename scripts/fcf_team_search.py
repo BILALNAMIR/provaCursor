@@ -44,6 +44,19 @@ SCOPES = {
     ],
 }
 
+FIELD_PRESETS = {
+    "contacto": [
+        "team_name",
+        "resolved_phones",
+        "resolved_website",
+        "resolved_email",
+        "resolved_location",
+        "resolved_address",
+        "resolved_city",
+        "resolved_province",
+    ]
+}
+
 FIELD_MAP = {
     "titular": "holder",
     "responsable": "contact_person",
@@ -136,6 +149,10 @@ def unique_join(values: list[str], separator: str = " | ") -> str:
             seen.add(current)
             output.append(current)
     return separator.join(output)
+
+
+def build_location(*values: str) -> str:
+    return unique_join(list(values), separator=", ")
 
 
 def normalize_website(url: str) -> str:
@@ -499,9 +516,23 @@ def build_row(
         "team_raw_fields": flatten_raw_fields(team_data["raw_fields"]),
         "club_raw_fields": flatten_raw_fields(club_data["raw_fields"]) if club_data else "",
     }
+    row["resolved_location"] = build_location(
+        row["resolved_address"],
+        row["resolved_city"],
+        row["resolved_province"],
+    )
     if site_data:
         row.update(site_data)
     return row
+
+
+def project_rows(rows: list[dict[str, str]], selected_fields: list[str] | None) -> list[dict[str, str]]:
+    if not selected_fields:
+        return rows
+    projected: list[dict[str, str]] = []
+    for row in rows:
+        projected.append({field: row.get(field, "") for field in selected_fields})
+    return projected
 
 
 def write_json(output_path: Path, rows: list[dict[str, str]]) -> None:
@@ -512,13 +543,18 @@ def write_json(output_path: Path, rows: list[dict[str, str]]) -> None:
     )
 
 
-def write_csv(output_path: Path, rows: list[dict[str, str]]) -> None:
+def write_csv(
+    output_path: Path,
+    rows: list[dict[str, str]],
+    selected_fields: list[str] | None = None,
+) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames: list[str] = []
-    for row in rows:
-        for key in row:
-            if key not in fieldnames:
-                fieldnames.append(key)
+    fieldnames: list[str] = list(selected_fields or [])
+    if not fieldnames:
+        for row in rows:
+            for key in row:
+                if key not in fieldnames:
+                    fieldnames.append(key)
 
     with output_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -576,6 +612,20 @@ def parse_args() -> argparse.Namespace:
         help="Ruta del CSV de salida.",
     )
     parser.add_argument(
+        "--fields",
+        nargs="+",
+        help=(
+            "Lista de columnas a exportar. "
+            "Ejemplo: --fields team_name resolved_phones resolved_website "
+            "resolved_email resolved_location"
+        ),
+    )
+    parser.add_argument(
+        "--field-preset",
+        choices=sorted(FIELD_PRESETS),
+        help="Preset de columnas. Usa 'contacto' para un CSV compacto.",
+    )
+    parser.add_argument(
         "--crawl-official-sites",
         action="store_true",
         help="Si se activa, visita la web oficial de cada club/equipo.",
@@ -611,6 +661,9 @@ def main() -> int:
     competitions = args.competitions or SCOPES[args.scope]
     province_filter = ascii_key(args.province) if args.province else ""
     city_filter = ascii_key(args.city) if args.city else ""
+    selected_fields = args.fields or (
+        list(FIELD_PRESETS[args.field_preset]) if args.field_preset else None
+    )
 
     scraper = FCFScraper(timeout=args.timeout, delay=args.delay, verbose=args.verbose)
     rows: list[dict[str, str]] = []
@@ -688,8 +741,9 @@ def main() -> int:
 
     json_path = Path(args.output_json)
     csv_path = Path(args.output_csv)
-    write_json(json_path, rows)
-    write_csv(csv_path, rows)
+    export_rows = project_rows(rows, selected_fields)
+    write_json(json_path, export_rows)
+    write_csv(csv_path, export_rows, selected_fields=selected_fields)
 
     print(
         json.dumps(
@@ -697,6 +751,7 @@ def main() -> int:
                 "teams": len(rows),
                 "season": args.season,
                 "competitions": competitions,
+                "fields": selected_fields,
                 "json": str(json_path),
                 "csv": str(csv_path),
                 "crawl_official_sites": args.crawl_official_sites,

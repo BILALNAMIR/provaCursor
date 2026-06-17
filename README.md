@@ -60,6 +60,26 @@ python3 scripts/fcf_team_search.py \
   --output-csv data/webs_oficiales.csv
 ```
 
+Ejemplo exportando solo nombre, telefonos, web, email y ubicacion:
+
+```bash
+python3 scripts/fcf_team_search.py \
+  --scope catalunya-territoriales \
+  --field-preset contacto \
+  --output-json data/contactos.json \
+  --output-csv data/contactos.csv
+```
+
+O indicando manualmente las columnas:
+
+```bash
+python3 scripts/fcf_team_search.py \
+  --scope catalunya-territoriales \
+  --fields team_name resolved_phones resolved_website resolved_email resolved_location \
+  --output-json data/contactos.json \
+  --output-csv data/contactos.csv
+```
+
 ## Opciones utiles
 
 - `--season 2526`: temporada FCF.
@@ -67,6 +87,8 @@ python3 scripts/fcf_team_search.py \
 - `--province Barcelona`: filtra por provincia.
 - `--city Igualada`: filtra por localidad.
 - `--limit 20`: limita el numero final de equipos.
+- `--field-preset contacto`: exporta un CSV compacto para contactos.
+- `--fields ...`: selecciona exactamente las columnas de salida.
 - `--crawl-official-sites`: visita tambien la web oficial encontrada en la ficha FCF.
 - `--delay 0.5`: pausa entre peticiones.
 - `--verbose`: muestra progreso por stderr.
@@ -86,6 +108,7 @@ Campos principales:
 - `resolved_website`
 - `resolved_email`
 - `resolved_phones`
+- `resolved_location`
 - `resolved_city`
 - `resolved_province`
 - `fcf_team_url`
