@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 BASE_URL = "https://www.fcf.cat"
 DEFAULT_TIMEOUT = 20
 DEFAULT_SCOPE = "catalunya-autonomicas-bajo-tercera"
+MAX_FETCH_RETRIES = 3
 DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (X11; Linux x86_64) "
@@ -189,15 +190,33 @@ class FCFScraper:
     def fetch(self, url: str, allow_not_found: bool = False) -> str:
         if url in self.cache:
             return self.cache[url]
-        response = self.session.get(url, timeout=self.timeout)
-        if allow_not_found and response.status_code == 404:
+        last_error: Exception | None = None
+        for attempt in range(1, MAX_FETCH_RETRIES + 1):
+            try:
+                response = self.session.get(url, timeout=self.timeout)
+                if allow_not_found and response.status_code == 404:
+                    return ""
+                response.raise_for_status()
+                html = response.text
+                self.cache[url] = html
+                if self.delay:
+                    time.sleep(self.delay)
+                return html
+            except requests.RequestException as exc:
+                last_error = exc
+                if attempt >= MAX_FETCH_RETRIES:
+                    break
+                wait_seconds = attempt
+                self.log(
+                    f"[warn] Error al abrir {url} (intento {attempt}/{MAX_FETCH_RETRIES}): "
+                    f"{exc}. Reintentando en {wait_seconds}s."
+                )
+                time.sleep(wait_seconds)
+        if allow_not_found:
             return ""
-        response.raise_for_status()
-        html = response.text
-        self.cache[url] = html
-        if self.delay:
-            time.sleep(self.delay)
-        return html
+        raise requests.RequestException(
+            f"No se pudo abrir {url} tras {MAX_FETCH_RETRIES} intentos"
+        ) from last_error
 
     def discover_groups(self, season: str, competition: str) -> list[str]:
         url = f"{BASE_URL}/resultats/{season}/futbol-11/{competition}/grup-1"
@@ -598,17 +617,32 @@ def main() -> int:
 
     for competition in competitions:
         scraper.log(f"[info] Descubriendo grupos de {competition}")
-        groups = scraper.discover_groups(args.season, competition)
+        try:
+            groups = scraper.discover_groups(args.season, competition)
+        except requests.RequestException as exc:
+            scraper.log(f"[warn] No se pudo leer la competicion {competition}: {exc}")
+            continue
         if not groups:
             scraper.log(f"[warn] No se encontraron grupos para {competition}")
             continue
 
         for group_slug in groups:
             scraper.log(f"[info] Leyendo {competition} {group_slug}")
-            teams = scraper.extract_group_team_links(args.season, competition, group_slug)
+            try:
+                teams = scraper.extract_group_team_links(args.season, competition, group_slug)
+            except requests.RequestException as exc:
+                scraper.log(f"[warn] No se pudo leer {competition} {group_slug}: {exc}")
+                continue
             for team_seed in teams:
                 scraper.log(f"[info] Ficha equipo: {team_seed['team_name']}")
-                team_data = scraper.parse_entity_page(team_seed["team_url"])
+                try:
+                    team_data = scraper.parse_entity_page(team_seed["team_url"])
+                except requests.RequestException as exc:
+                    scraper.log(
+                        f"[warn] No se pudo abrir la ficha del equipo "
+                        f"{team_seed['team_url']}: {exc}"
+                    )
+                    continue
                 club_data = None
                 club_url = clean_text(team_data.get("club_url", ""))
                 if club_url:
